@@ -21,9 +21,7 @@ pub(crate) use dispatch::{dispatch, unusable};
 pub(crate) use host::{dispatch_probe, dispatch_submit, machine_stats, PROTOCOL};
 pub(crate) use poll::start_poller;
 pub(crate) use pool::{pool, read_live, Live};
-pub(crate) use ssh::{
-    command as ssh_command, drmanhattan as remote_argv, run as ssh_run, run_command as ssh_run_command,
-};
+pub(crate) use ssh::{command as ssh_command, drmanhattan as remote_argv, run as ssh_run, run_contained};
 
 /// What admission needs to know of one worker.
 #[derive(Debug, Clone)]

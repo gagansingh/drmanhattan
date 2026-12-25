@@ -7,7 +7,6 @@
 //! the runs on it and what its `stats` command last said.
 
 use std::collections::HashMap;
-use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -19,7 +18,7 @@ use crate::paths::Paths;
 use crate::queue::{self, read_records, Shared};
 use crate::settings::{load_config, MAX_SLOTS};
 use crate::time::Timestamp;
-use crate::workers::{is_worker_name, pool, read_live, ssh_run_command, Live, WorkerConfig};
+use crate::workers::{is_worker_name, pool, read_live, run_contained, Live, WorkerConfig};
 
 const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 /// With no run on it, a machine is asked this many times less often: asking may cost a call
@@ -132,9 +131,8 @@ fn ask(paths: &Paths, m: &MachineConfig) {
     let Some(argv) = m.stats.as_ref().and_then(|s| s.argv("stats").ok()) else { return };
     let mut command = Command::new(&argv[0]);
     let base = crate::shell_env::vars();
-    // A group of its own, so that what the command started ends with it at the limit.
-    command.args(&argv[1..]).envs(base.vars.iter().map(|(k, v)| (k, v))).process_group(0);
-    let out = ssh_run_command(command, None, ANSWER_LIMIT);
+    command.args(&argv[1..]).envs(base.vars.iter().map(|(k, v)| (k, v)));
+    let out = run_contained(command, ANSWER_LIMIT);
     let said = if out.code == 0 {
         serde_json::from_str(out.stdout.trim()).map_err(|e| e.to_string())
     } else {
@@ -151,14 +149,16 @@ pub(crate) fn note(live: &Live) -> Option<String> {
     live.stats.as_ref()?["note"].as_str().map(String::from)
 }
 
-/// The configured machines, then any a run names that `config.json` does not, with no slots.
+/// The configured machines, then any a run names that `config.json` does not, with no slots. A
+/// run may name a worker, which is listed as one.
 pub(crate) fn listed<'a>(
     configured: Vec<MachineConfig>,
+    workers: &[WorkerConfig],
     running: impl Iterator<Item = &'a Record>,
 ) -> Vec<MachineConfig> {
     let mut all = configured;
     for name in running.filter_map(|r| r.job.on.as_ref()) {
-        if !all.iter().any(|m| &m.name == name) {
+        if !all.iter().any(|m| &m.name == name) && !workers.iter().any(|w| &w.name == name) {
             all.push(MachineConfig { name: name.clone(), slots: 0, stats: None });
         }
     }
@@ -206,7 +206,8 @@ pub(crate) fn docs(paths: &Paths) -> Result<Vec<serde_json::Value>> {
             name: m.name,
         }
     };
-    let machines = listed(load_config(paths)?.machines, running());
+    let config = load_config(paths)?;
+    let machines = listed(config.machines, &config.workers, running());
     Ok(machines.into_iter().map(|m| serde_json::to_value(doc(m)).unwrap_or_default()).collect())
 }
 

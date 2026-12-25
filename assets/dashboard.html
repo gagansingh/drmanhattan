@@ -839,8 +839,9 @@ function renderMachines(d) {
     const top = Math.max(m.capacity, ...here.map((run) => run.slot || 0));
     const leaves = [];
     for (let slot = 1; slot <= top; slot++) {
-      const run = here.find((r) => r.slot === slot);
-      leaves.push(run ? { run } : { slot });
+      // Two at once: a run on a machine it reaches itself may outlast its slot there.
+      const runs = here.filter((r) => r.slot === slot);
+      leaves.push(...(runs.length ? runs.map((run) => ({ run })) : [{ slot }]));
     }
     // On a machine it reaches itself, a run may still wait for a slot.
     here.filter((run) => !run.slot).forEach((run) => leaves.push({ run }));

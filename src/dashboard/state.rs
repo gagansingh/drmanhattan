@@ -442,7 +442,7 @@ pub(super) fn build(ctx: &Ctx, query: &Query) -> StateDoc {
 fn machine_views(ctx: &Ctx, snap: &Snapshot, capacity: u32) -> Vec<MachineView> {
     let config = load_config(&ctx.paths).unwrap_or_default();
     let workers = config.workers;
-    let away = machines::listed(config.machines, snap.running.iter().map(|(r, _, _)| r));
+    let away = machines::listed(config.machines, &workers, snap.running.iter().map(|(r, _, _)| r));
     if workers.is_empty() && away.is_empty() {
         return Vec::new();
     }

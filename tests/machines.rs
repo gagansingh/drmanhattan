@@ -14,11 +14,12 @@ const T: Duration = Duration::from_secs(30);
 /// A daemon that lists the machine `box` with two slots, whose state is what `said` in the
 /// queue's root directory holds, or a failure while there is none.
 fn start(extra: &[(&str, &str)]) -> Daemon {
-    let mut env = vec![("DRMANHATTAN_WORKER_POLL_SECONDS", "0.2")];
+    // No worker answers here.
+    let mut env = vec![("DRMANHATTAN_WORKER_POLL_SECONDS", "0.2"), ("DRMANHATTAN_SSH", "/usr/bin/false")];
     env.extend_from_slice(extra);
     Daemon::start_with(&env, |root| {
         let stats = json!(["/bin/sh", "-c", "echo asked >> \"$0/asked\"; cat \"$0/said\"", root]);
-        let config = json!({"machines": [{"name": "box", "slots": 2, "stats": stats}]});
+        let config = json!({"workers": [{"name": "air", "ssh": "air"}], "machines": [{"name": "box", "slots": 2, "stats": stats}]});
         fs::create_dir_all(root.join("data")).unwrap();
         fs::write(root.join("data/config.json"), config.to_string()).unwrap();
         common::bin()
@@ -135,19 +136,26 @@ fn a_machine_that_gives_no_readings_or_is_not_configured_is_still_shown() {
     d.submit("other", on(&d, "farm", "sleep 60 & wait"));
     d.wait_state("other", "running", T);
     let farm = machine(&d, "farm", |_| true);
+    // A run that names a worker is listed under it, not beside it.
+    d.submit("near", on(&d, "air", "sleep 60 & wait"));
+    d.wait_state("near", "running", T);
+    let state = d.api_state();
+    let named: Vec<&str> = state["machines"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
+    assert_eq!(named, ["local", "air", "box", "farm"]);
+    assert_eq!(d.status_json()["machines"].as_array().unwrap().len(), 2);
     assert_eq!((&farm["capacity"], &farm["online"], &farm["away"]), (&json!(0), &Value::Null, &json!(true)));
 }
 
 /// Asking may cost a call to a cloud provider, so an idle machine is asked far less often.
 #[test]
 fn a_machine_is_asked_often_only_while_a_run_is_on_it() {
-    let d = start(&[]);
+    let d = start(&[("DRMANHATTAN_WORKER_POLL_SECONDS", "1")]);
     says(&d.root, json!({"online": true}));
     let asked = || fs::read_to_string(d.root.join("asked")).unwrap_or_default().lines().count();
     wait_for(T, || (asked() == 1).then_some(())).expect("asked at the start");
-    std::thread::sleep(Duration::from_millis(1200));
-    assert_eq!(asked(), 1, "idle: once in four seconds");
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(asked(), 1, "idle: once in twenty seconds");
     d.submit("away", on(&d, "box", "sleep 60 & wait"));
     d.wait_state("away", "running", T);
-    wait_for(Duration::from_secs(3), || (asked() >= 4).then_some(())).expect("asked at every poll");
+    wait_for(Duration::from_secs(15), || (asked() >= 4).then_some(())).expect("asked at every poll");
 }
