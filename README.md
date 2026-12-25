@@ -131,6 +131,9 @@ Each item links to its section of [docs/REFERENCE.md](docs/REFERENCE.md).
   run dev` returns once it is listening.
 - **[Workers](docs/REFERENCE.md#workers-running-jobs-on-other-machines)**: jobs can run on
   other machines over SSH, each running its own drmanhattan.
+- **[Machines jobs reach themselves](docs/REFERENCE.md#machines-your-jobs-reach-themselves)**:
+  a script that builds on a cloud box takes no slot here and is listed under that box, with
+  its slots and readings.
 - **[Prepare](docs/REFERENCE.md#preparing-while-waiting),
   [groups](docs/REFERENCE.md#one-at-a-time-groups),
   [fail patterns](docs/REFERENCE.md#failing-on-output) and
