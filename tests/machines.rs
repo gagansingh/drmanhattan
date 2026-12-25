@@ -146,6 +146,25 @@ fn a_machine_that_gives_no_readings_or_is_not_configured_is_still_shown() {
     assert_eq!((&farm["capacity"], &farm["online"], &farm["away"]), (&json!(0), &Value::Null, &json!(true)));
 }
 
+/// One held back here, by its group say, still says where it will run.
+#[test]
+fn a_waiting_run_says_which_machine_it_is_for() {
+    let d = start(&[]);
+    let grouped = |command: &str| {
+        let mut job = on(&d, "box", command);
+        job["group"] = json!("one");
+        job
+    };
+    d.submit("first", grouped("sleep 60 & wait"));
+    d.wait_state("first", "running", T);
+    d.submit("second", grouped("true"));
+    d.wait_state("second", "queued", T);
+    let waiter = d.status_json()["waiters"][0].clone();
+    assert_eq!((&waiter["on"], &waiter["group"]), (&json!("box"), &json!("one")), "{waiter}");
+    let text = String::from_utf8(d.cmd(&["status"]).output().unwrap().stdout).unwrap();
+    assert!(text.contains("group=one on=box lane=none"), "{text}");
+}
+
 /// Asking may cost a call to a cloud provider, so an idle machine is asked far less often.
 #[test]
 fn a_machine_is_asked_often_only_while_a_run_is_on_it() {

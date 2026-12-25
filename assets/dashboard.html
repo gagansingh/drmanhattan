@@ -1169,8 +1169,8 @@ function memoryFigure(m) {
   if (!m) return '';
   const gb = (bytes) => (bytes / 2 ** 30).toFixed(bytes < 10 * 2 ** 30 ? 1 : 0);
   const cls = m.pressure === 'critical' ? ' hot' : m.pressure === 'warn' ? ' warm' : '';
-  const state = m.pressure === 'critical' ? 'critically low' : m.pressure === 'warn' ? 'tight' : 'fine';
-  const title = `Memory is ${state}: ${gb(m.used)} of ${gb(m.total)} GB in use, ${gb(m.swap_used)} GB swapped to disk.`;
+  const state = m.pressure === 'critical' ? 'Memory is critically low: ' : m.pressure === 'warn' ? 'Memory is tight: ' : m.pressure ? 'Memory is fine: ' : 'Memory: ';
+  const title = `${state}${gb(m.used)} of ${gb(m.total)} GB in use, ${gb(m.swap_used)} GB swapped to disk.`;
   return figure(cls, title, `RAM <b>${gb(m.used)}/${gb(m.total)} GB</b>${m.swap_used > 2 ** 30 ? ` · ${gb(m.swap_used)} GB swap` : ''}`);
 }
 

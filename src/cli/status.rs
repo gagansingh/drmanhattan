@@ -155,6 +155,9 @@ struct WaiterDoc<'a> {
     prepare: Option<PrepareState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     group: Option<&'a str>,
+    /// The machine it reaches itself, where it takes a slot rather than here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on: Option<&'a str>,
     /// Whether it starts without waiting for a slot, and why (see `HistoryIndex::lane`).
     quick: bool,
     /// Whether it waits for a place in the light lane (its job says `light`).
@@ -263,6 +266,7 @@ fn build<'a>(paths: &Paths, records: &'a [Record], filter: Option<&SessionFilter
             manual: w.manual,
             prepare: r.prepare_status.as_ref().map(|p| p.state),
             group: r.job.group.as_deref(),
+            on: r.job.on.as_deref(),
             quick: r.quick,
             light_lane: r.light_lane,
             lane_reason: r.lane_reason.as_deref(),
@@ -463,9 +467,12 @@ fn print_text(doc: &StatusDoc) {
         let mut line = line.to_vec();
         line.extend(w.prepare.map(|p| kv("prepare", p.as_str())));
         line.extend(w.group.map(|g| kv("group", g)));
+        line.extend(w.on.map(|name| kv("on", name)));
         line.push(kv(
             "lane",
-            if w.quick {
+            if w.on.is_some() {
+                "none"
+            } else if w.quick {
                 "quick"
             } else if w.light_lane {
                 "light"
