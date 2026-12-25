@@ -65,6 +65,8 @@ options:
   --requires TAG      a tag the worker must have (repeatable)
   --sync PATH         a path to mirror to the worker (repeatable; default: --cwd)
   --sync-git          mirror the git metadata of synced checkouts too
+  --on MACHINE        its work is done on another machine that the command reaches itself: it
+                      takes no slot here, starts at once and is listed under that machine
   --service           a server that keeps running: submit returns once it is ready (with
                       --ready-port or --ready-log) and it takes no build slot
   --ready-port N      the service is ready once 127.0.0.1:N accepts connections
@@ -95,6 +97,7 @@ options:
         "remote",
         "requires",
         "sync",
+        "on",
         "ready-port",
         "ready-log",
         "ready-timeout",
@@ -191,6 +194,7 @@ pub(super) fn submit(rest: &[String]) -> Result<i32> {
         sync_git: a.has("sync-git"),
         tty: a.has("tty"),
         light: a.has("light"),
+        on: a.get("on").map(String::from),
         env_forward: Vec::new(),
         dispatched_from: None,
         dispatch_id: None,

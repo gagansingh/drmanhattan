@@ -96,6 +96,9 @@ fn execute(shared: &Shared, admitted: Admitted, phase: Phase) {
     let (now, run_id) = (Timestamp::now().local_time(), &rec.run_id);
     say(&match phase {
         Phase::Run if rec.job.service => format!("{} started as a service at {now} · run {run_id}", rec.job.label),
+        Phase::Run if rec.job.on.is_some() => {
+            format!("{} started on {} at {now} · run {run_id}", rec.job.label, rec.place().unwrap_or_default())
+        }
         Phase::Run if rec.quick => format!("{} started at once (quick) at {now} · run {run_id}", rec.job.label),
         Phase::Run if rec.light_lane => {
             format!("{} started beside the slots (light) at {now} · run {run_id}", rec.job.label)
@@ -143,6 +146,7 @@ fn execute(shared: &Shared, admitted: Admitted, phase: Phase) {
         settings: &settings,
         log_from,
         on_ready: &|| mark_ready(shared, &rec),
+        on_slot: &|slot| mark_slot(shared, &rec, slot),
     };
     let mut outcome = supervise(&watch, pgid, &say);
     completion.process_group = None; // supervise ended the group
@@ -174,6 +178,15 @@ fn mark_ready(shared: &Shared, rec: &Record) {
     }
     q.persist(&rec.run_id);
     log::event(Tone::Good, "ready", &rec.job.label, Some(&rec.run_id), &[]);
+}
+
+/// Records the slot a run holds on the machine it reaches itself.
+fn mark_slot(shared: &Shared, rec: &Record, slot: u32) {
+    let mut q = queue::lock(shared);
+    if let Some(e) = q.runs.get_mut(&rec.run_id) {
+        e.rec.slot = Some(slot);
+    }
+    q.persist(&rec.run_id);
 }
 
 /// Fails a run that exited 0 when its log matches one of the job's `fail_patterns`: exit
@@ -288,7 +301,7 @@ impl Completion<'_> {
                 exit_status: outcome.exit,
                 outcome: outcome.state,
                 load: load.map(|l| l.average),
-                machine: rec.machine.clone(),
+                machine: rec.place().map(String::from),
             });
         }
         self.finish(outcome.state, outcome.exit, outcome.failure_reason.clone(), outcome.duration);

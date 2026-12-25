@@ -11,7 +11,7 @@
 //!   runs into expected durations; `activity` follows a running job's log.
 //! - `dashboard` serves the web page; `sources` links a run back to the tool that sent it;
 //!   `sysinfo` reads the machine's CPU, memory and temperature; `workers` hands jobs to other
-//!   machines over SSH.
+//!   machines over SSH; `machines` are those that jobs reach themselves.
 //! - `settings`, `paths`, `fsutil`, `process`, `time`, `naming`, `error`, `log`, `signals` and
 //!   `sync`
 //!   are the plumbing.
@@ -28,6 +28,7 @@ mod history;
 mod job;
 mod joblog;
 mod log;
+mod machines;
 mod naming;
 mod paths;
 mod process;

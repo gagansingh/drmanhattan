@@ -142,9 +142,9 @@ impl Queue {
             .collect()
     }
 
-    /// The run's expected duration on this machine.
+    /// The run's expected duration on this machine, or on the one it reaches itself.
     pub(crate) fn estimate(&self, job: &Job) -> Estimate {
-        self.estimate_on(job, None)
+        self.estimate_on(job, job.on.as_deref())
     }
 
     /// The run's expected duration on `machine` (a worker; None for this machine).
@@ -153,11 +153,12 @@ impl Queue {
         self.index.estimate(&job.category, &job.label, variant, machine)
     }
 
-    /// Whether the job is quick here, and why; None for a service, which has a lane of its own.
+    /// Whether the job is quick here, and why; None for a service, which has a lane of its own,
+    /// and for a job on a machine it reaches itself, which needs none.
     /// A job that may go to a worker, or came from another machine's queue, takes a slot:
     /// slots are what machines share out between them.
     pub(crate) fn lane(&self, job: &Job) -> Option<Lane> {
-        if job.service {
+        if job.service || job.on.is_some() {
             return None;
         }
         if job.remote != RemoteMode::Never {

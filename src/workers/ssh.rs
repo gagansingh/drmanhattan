@@ -112,6 +112,8 @@ pub(crate) fn run_command(mut c: Command, input: Option<&str>, limit: Duration) 
             Ok(Some(status)) => break Some(status),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
             _ => {
+                // A command given a group of its own ends with what it started.
+                crate::process::signal_group(child.id() as i32, libc::SIGKILL);
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;

@@ -14,6 +14,7 @@ Everything drmanhattan does, in detail. The [README](../README.md) is the short 
 - [Progress markers](#progress-markers)
 - [The jobs' environment and terminal](#the-jobs-environment-and-terminal)
 - [Workers: running jobs on other machines](#workers-running-jobs-on-other-machines)
+- [Machines your jobs reach themselves](#machines-your-jobs-reach-themselves)
 - [Dashboard](#dashboard)
 - [bb](#bb)
 - [Configuration](#configuration)
@@ -53,13 +54,14 @@ mv ~/.drmanhattan/inbox/tests.json.tmp ~/.drmanhattan/inbox/tests.json
 | `fail_patterns` | regular expressions that fail the job when a line of its output matches (see below) |
 | `tty` | `true` runs it under a pseudo-terminal (see below) |
 | `light` | `true`: it leaves the machine mostly free and may start beside the slots (see below) |
+| `on` | the name of another machine, which the command reaches itself to do its work there ([below](#machines-your-jobs-reach-themselves)) |
 
 Unknown fields are an error, so a typo is reported rather than ignored.
 
 A job runs with `DRMANHATTAN_RUN_ID` (its run id), `DRMANHATTAN_LOG` (its log) and
 `DRMANHATTAN_SLOT` (the slot it holds, from 1; for a quick or light run, a number from 257 up)
 set, besides its `env`. No two jobs running here at once share a `DRMANHATTAN_SLOT` (a
-service gets 0), so it can name a per-slot cache or scratch directory.
+service, and a job `on` another machine, gets 0), so it can name a per-slot cache or scratch directory.
 
 ## Results
 
@@ -425,6 +427,52 @@ with whether it answers, its slots with − and + (down to 0, which pauses a wor
 load, memory, temperature and battery, and why it is not taking work while that is so; under it, one
 leaf per slot, holding its running job or free. `DRMANHATTAN_SSH` and `DRMANHATTAN_RSYNC` name other `ssh` and `rsync` programs; `DRMANHATTAN_WORKER_POLL_SECONDS`
 (15) sets how often each worker is asked for its readings.
+
+## Machines your jobs reach themselves
+
+Some work happens on a machine that runs no drmanhattan: a cloud box a script starts and
+reaches over SSH, a device farm. The command runs here, but uses next to nothing here. Say
+where it works, and it is listed there:
+
+```
+drmanhattan submit --on box --wait -- ./build-on-the-box.sh
+```
+
+In a job file, `"on": "box"`. Such a job takes no slot here and starts at once. The script, or
+the machine, decides when it gets one of the machine's own slots. A line `::slot 2` in its
+output says it holds slot 2 there, which its status then shows as `slot`; until then it is
+shown as waiting for one. Everything else is as for any job: its log, `wait`, cancel, timeout,
+and an update that waits for it to finish. Estimates are kept per machine. It cannot also be
+a `service`, `light` or `remote`.
+
+`config.json` lists the machine, with how many jobs it takes at once and a command that says
+how it is:
+
+```json
+{
+  "machines": [
+    { "name": "box", "slots": 2, "stats": ["/usr/local/bin/box", "readings"] }
+  ]
+}
+```
+
+`stats` (a list of arguments, or a shell string) runs here and prints one JSON object. All its
+fields are optional:
+
+```json
+{ "online": true, "note": "idle, off in 9 minutes", "cpu_pct": 61, "ncpu": 16,
+  "load": [9.8, 7.1, 3.0],
+  "memory": { "total": 32212254720, "used": 11811160064, "swap_used": 0, "pressure": "normal" } }
+```
+
+`online: false` is a machine that is off, which is no error: `note` says what it takes to have
+it back. The command is run as often as a worker is asked for its readings while a job is on
+the machine, 20 times less often otherwise (every five minutes), and is stopped after 20
+seconds. It should not start the machine or keep it awake.
+
+The dashboard shows the machine as a node of the same tree as the workers, and `drmanhattan
+status` as a `machine` line (`machines` with `--json`). A machine that a running job names and
+`config.json` does not is shown too, without its slot count.
 
 ## Dashboard
 

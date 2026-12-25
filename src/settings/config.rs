@@ -1,5 +1,5 @@
 //! `config.json` in the data directory: the standing slot count (`drmanhattan slots N`), the
-//! daemon-wide activity patterns, workers, and how updates are installed. Unknown keys are
+//! daemon-wide activity patterns, workers and other machines, and how updates are installed. Unknown keys are
 //! kept when the file is rewritten.
 
 use std::collections::BTreeMap;
@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::activity::PatternConfig;
 use crate::error::{invalid, IoContext, Result};
 use crate::fsutil;
+use crate::machines::MachineConfig;
 use crate::paths::Paths;
 use crate::update::SignConfig;
 use crate::workers::WorkerConfig;
@@ -22,6 +23,9 @@ pub(crate) struct Config {
     /// Other machines that run jobs for this one, over SSH.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) workers: Vec<WorkerConfig>,
+    /// Machines that jobs drive themselves (a job's `on`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) machines: Vec<MachineConfig>,
     /// Install newer releases of this major version by itself, once the queue is idle.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) auto_update: bool,
@@ -48,9 +52,13 @@ pub(crate) fn load_config(paths: &Paths) -> Result<Config> {
     let text = std::fs::read_to_string(&path).context("read", &path)?;
     let mut config: Config =
         serde_json::from_str(&text).or_else(|e| invalid(format!("{} is not valid: {e}", path.display())))?;
-    crate::workers::validate(&mut config.workers)
-        .or_else(|e| invalid(format!("{} is not valid: {e}", path.display())))?;
+    validate(&mut config).or_else(|e| invalid(format!("{} is not valid: {e}", path.display())))?;
     Ok(config)
+}
+
+fn validate(config: &mut Config) -> Result<()> {
+    crate::workers::validate(&mut config.workers)?;
+    crate::machines::validate(&config.machines, &config.workers)
 }
 
 /// Changes `config.json` with `change`, holding a lock on `config.json.lock` from reading it
@@ -77,6 +85,7 @@ pub(crate) fn update_config<T>(paths: &Paths, change: impl FnOnce(&mut Config) -
     }
     let mut config = load_config(paths)?;
     let out = change(&mut config)?;
+    validate(&mut config)?;
     fsutil::write_json(&paths.config(), &config)?;
     Ok(out)
 }

@@ -46,6 +46,8 @@ pub(crate) struct Activity {
     last: Option<String>,
     /// `::note` badges, each once, in the order printed.
     notes: Vec<String>,
+    /// The last `::slot N`.
+    slot: Option<u32>,
 }
 
 /// One command in flight, as the dashboard shows it.
@@ -99,6 +101,12 @@ fn group<'h>(c: &regex::Captures<'h>, name: &str) -> &'h str {
     c.name(name).map_or("", |m| m.as_str().trim())
 }
 
+/// `::slot 2`, a line of its own: the slot a job holds on the machine it works on.
+fn slot_marker(line: &str) -> Option<u32> {
+    let n = line.trim().strip_prefix("::slot ")?.trim().parse().ok()?;
+    (1..=crate::settings::MAX_SLOTS).contains(&n).then_some(n)
+}
+
 impl Activity {
     /// Reads what the log gained since the last scan. Returns the commands that finished
     /// (`::done`) in it, with their durations, for the caller to learn from.
@@ -128,6 +136,10 @@ impl Activity {
     }
 
     fn take_line(&mut self, line: &str, patterns: &Patterns, now: Timestamp) -> Option<StepRow> {
+        if let Some(slot) = slot_marker(line) {
+            self.slot = Some(slot);
+            return None;
+        }
         self.last = Some(shorten(line));
         if let Some(c) = patterns.note.as_ref().and_then(|re| re.captures(line)) {
             let text: String = group(&c, "text").chars().take(MAX_NOTE_CHARS).collect();
@@ -154,6 +166,11 @@ impl Activity {
     /// Follows a log from `offset` bytes of output on: what came before is someone else's.
     pub(crate) fn from_offset(offset: u64) -> Activity {
         Activity { offset, ..Activity::default() }
+    }
+
+    /// The slot of the machine it works on that the job last said it holds.
+    pub(crate) fn slot(&self) -> Option<u32> {
+        self.slot
     }
 
     /// The `::note` badges so far.
@@ -209,7 +226,7 @@ mod tests {
     fn markers_set_the_step_and_the_commands_in_flight() {
         let log = log_with(
             "markers",
-            "::step 2/5 Build\n::note on the spare\n::start cc\n::start ld\n::done cc\n::note on the spare\n\x1b[1mwarming up\x1b[0m\n",
+            "::slot 2\n::slot 0\n::step 2/5 Build\n::note on the spare\n::start cc\n::start ld\n::done cc\n::note on the spare\n\x1b[1mwarming up\x1b[0m\n",
         );
         let mut a = Activity::default();
         let finished = a.scan(&log, Patterns::defaults(), Timestamp::now());
@@ -217,6 +234,7 @@ mod tests {
         assert_eq!(a.active.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(), ["ld"]);
         assert_eq!(a.last.as_deref(), Some("warming up"), "colour codes are stripped");
         assert_eq!(a.notes(), ["on the spare"], "a note is kept once");
+        assert_eq!(a.slot(), Some(2), "slots count from 1");
         assert_eq!(finished.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["cc"]);
         std::io::Write::write_all(
             &mut std::fs::OpenOptions::new().append(true).open(&log).unwrap(),

@@ -100,6 +100,10 @@ pub(crate) struct JobSpec {
     /// emulator, a network): it may start beside the slots, in the light lane.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) light: bool,
+    /// The machine it does its work on, when that is another one it reaches itself
+    /// (`config.json`'s `machines`): it takes no slot here and starts at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) on: Option<String>,
 }
 
 /// A command as an argv list, or a string run with `/bin/sh -c`.
@@ -192,6 +196,9 @@ pub(crate) struct Job {
     /// Says it needs no slot to itself (see `JobSpec::light`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) light: bool,
+    /// The machine it does its work on itself (see `JobSpec::on`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) on: Option<String>,
     /// The claimed job file's identity, so recovery can tell this job's file from that of a
     /// later job reusing the name. Set when the file is claimed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -247,6 +254,17 @@ impl JobSpec {
         if self.service && self.light {
             return invalid("a service takes no slot as it is: drop \"light\"");
         }
+        let on = text_field("on", self.on)?;
+        if let Some(name) = &on {
+            if !crate::workers::is_worker_name(name) || name == "local" {
+                return invalid(format!("on must be a machine's name, not {name:?}"));
+            }
+            if self.service || self.light || self.remote.unwrap_or_default() != RemoteMode::Never {
+                return invalid(
+                    "a job \"on\" another machine takes no slot as it is: drop \"service\", \"light\" and \"remote\"",
+                );
+            }
+        }
         if !self.service && (self.ready.is_some() || self.ready_timeout.is_some() || self.ttl.is_some()) {
             return invalid("ready, ready_timeout and ttl are for services: add \"service\": true");
         }
@@ -290,6 +308,7 @@ impl JobSpec {
             service: self.service,
             tty: self.tty,
             light: self.light,
+            on,
             claim: None,
         })
     }
@@ -301,6 +320,13 @@ fn seconds(field: &str, given: Option<f64>, default: u64) -> Result<u64> {
         None => Ok(default),
         Some(t) if t > 0.0 && t <= MAX_TIMEOUT_SECONDS as f64 => Ok(t.ceil() as u64),
         Some(_) => invalid(format!("{field} must be a positive number of seconds, at most {MAX_TIMEOUT_SECONDS}")),
+    }
+}
+
+impl CommandSpec {
+    /// The argv it runs, or an error naming `field` when it is empty.
+    pub(crate) fn argv(&self, field: &str) -> Result<Vec<String>> {
+        argv(field, self.clone())
     }
 }
 
@@ -433,6 +459,9 @@ mod tests {
             (r#"{"command": ["true"], "service": true, "ready": {"pid": 1}}"#, "unknown variant"),
             (r#"{"command": ["true"], "service": true, "ttl": -1}"#, "ttl must be"),
             (r#"{"command": ["true"], "service": true, "light": true}"#, "drop \"light\""),
+            (r#"{"command": ["true"], "on": "a b"}"#, "on must be a machine's name"),
+            (r#"{"command": ["true"], "on": "box", "service": true}"#, "takes no slot as it is"),
+            (r#"{"command": ["true"], "on": "box", "remote": "allowed"}"#, "takes no slot as it is"),
             (r#"{"command": ["true"], "sync": ["relative/path"]}"#, "sync paths must be absolute"),
             (r#"{"command": ["true"], "sync": [{"path": "/a", "exclud": []}]}"#, "each sync entry"),
         ] {
@@ -472,6 +501,7 @@ mod tests {
             ttl: None,
             tty: false,
             light: false,
+            on: None,
         };
         let text = serde_json::to_string(&spec).unwrap();
         assert_eq!(text, r#"{"command":["make"],"cwd":"/tmp","label":"x","timeout":60.0,"source":"Codex"}"#);
