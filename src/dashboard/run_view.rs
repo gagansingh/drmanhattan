@@ -45,8 +45,10 @@ pub(super) struct RunView {
     prepare: Option<PrepareState>,
     group: Option<String>,
     superseded_by: Option<RunId>,
-    /// The worker it runs or ran on; none for this machine.
+    /// The machine it runs or ran on: a worker, or one it reaches itself (`away`); none for
+    /// this one.
     machine: Option<String>,
+    away: bool,
     /// Its job's name on the worker, once it has been handed over.
     remote_job: Option<String>,
     remote_fallback: Option<String>,
@@ -123,6 +125,11 @@ impl RunView {
         self.service
     }
 
+    /// On a machine it reaches itself: it takes nothing of this one's.
+    pub(super) fn is_away(&self) -> bool {
+        self.away
+    }
+
     pub(super) fn is_quick(&self) -> bool {
         self.quick
     }
@@ -167,7 +174,8 @@ impl RunView {
             prepare: rec.prepare_status.as_ref().map(|p| p.state),
             group: job.group.clone(),
             superseded_by: rec.superseded_by.clone(),
-            machine: rec.machine.clone(),
+            machine: rec.place().map(String::from),
+            away: job.on.is_some(),
             remote_job: rec.remote_run.as_ref().map(|r| r.job.clone()),
             remote_fallback: rec.remote_fallback.clone(),
             service: job.service,

@@ -87,6 +87,16 @@ impl Pool {
         });
     }
 
+    /// What a machine that jobs drive themselves (`machines`) says of itself. It takes no
+    /// work from here, so it is never out of admission.
+    pub(crate) fn reported(&self, paths: &Paths, machine: &str, online: Option<bool>, stats: serde_json::Value) {
+        self.update(paths, machine, |l| {
+            let now = Timestamp::now();
+            (l.online, l.checked_at, l.stats) = (online, Some(now), Some(stats));
+            l.last_seen = if online == Some(true) { Some(now) } else { l.last_seen };
+        });
+    }
+
     /// It did not answer.
     pub(crate) fn lost(&self, paths: &Paths, worker: &str, reason: &str) {
         self.update(paths, worker, |l| {

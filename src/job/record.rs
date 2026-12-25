@@ -146,7 +146,9 @@ pub(crate) struct Record {
     /// Replaced while it waited by this newer run of its `group`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) superseded_by: Option<RunId>,
-    /// The worker it runs or ran on (its slot is that worker's); none for this machine.
+    /// The worker it runs or ran on (its slot is that worker's); none for this machine. A job
+    /// `on` a machine it reaches itself says so in its job; its slot, once it has one, is that
+    /// machine's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) machine: Option<String>,
     /// Once handed to a worker: where it is there.
@@ -239,10 +241,15 @@ impl Record {
         })
     }
 
-    /// Holds one of its machine's slots: not a service, nor a run in the quick or the light
-    /// lane.
+    /// The machine its work is done on: a worker, or one it reaches itself; none for this one.
+    pub(crate) fn place(&self) -> Option<&str> {
+        self.machine.as_deref().or(self.job.on.as_deref())
+    }
+
+    /// Holds one of its machine's slots as this queue shares them out: not a service, a run in
+    /// the quick or the light lane, nor one on a machine it reaches itself.
     pub(crate) fn holds_slot(&self) -> bool {
-        !self.job.service && !self.quick && !self.light_lane
+        !self.job.service && self.job.on.is_none() && !self.quick && !self.light_lane
     }
 
     /// Queued, and its `prepare` (if it has one) has succeeded: it may take a slot.

@@ -49,6 +49,8 @@ pub(super) struct Watch<'a> {
     pub(super) log_from: u64,
     /// Called once when a service becomes ready.
     pub(super) on_ready: &'a dyn Fn(),
+    /// Called when a job on a machine it reaches itself says which slot it holds there.
+    pub(super) on_slot: &'a dyn Fn(u32),
 }
 
 /// Why the command is being stopped, once it is.
@@ -193,7 +195,11 @@ pub(super) fn supervise(w: &Watch, pgid: i32, say: &dyn Fn(&str)) -> Outcome {
 /// Reads what the log gained, publishes the run's activity, and learns the durations of
 /// the commands that finished. The log is read with no lock held.
 pub(super) fn follow_log(w: &Watch, activity: &mut Activity) {
+    let slot = activity.slot();
     let finished = activity.scan(&w.rec.job.log, w.patterns, Timestamp::now());
+    if let Some(now) = activity.slot().filter(|_| w.rec.job.on.is_some() && activity.slot() != slot) {
+        (w.on_slot)(now);
+    }
     *crate::sync::lock(w.activity) = activity.clone();
     if finished.is_empty() {
         return;

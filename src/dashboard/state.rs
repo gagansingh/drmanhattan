@@ -20,6 +20,7 @@ use crate::dashboard::run_view::{Eta, RunView};
 use crate::dashboard::{http, Ctx};
 use crate::estimate::{Estimate, LoadModel};
 use crate::job::{Record, RunId, State};
+use crate::machines;
 use crate::process;
 use crate::queue::{self, rank};
 use crate::settings::{effective_capacity, load_config, read_manual_order, MAX_SLOTS};
@@ -79,8 +80,8 @@ pub(super) struct StateDoc {
     history_count: usize,
     metrics_24h: Metrics,
     load_model: ModelView,
-    /// With workers configured: this machine, then each worker, with its slots and
-    /// readings. Empty without workers, when the page shows one machine.
+    /// This machine, then each worker and each machine jobs reach themselves, with its slots
+    /// and readings. Empty when there is only this one, which the page then shows plainly.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     machines: Vec<MachineView>,
 }
@@ -92,7 +93,10 @@ struct MachineView {
     local: bool,
     ssh: Option<String>,
     online: Option<bool>,
+    /// 0 for a machine a run names that `config.json` does not.
     capacity: u32,
+    /// Jobs reach it themselves: this queue neither sends it work nor sets its slots.
+    away: bool,
     paused: bool,
     /// Runs on it now.
     running: usize,
@@ -102,6 +106,8 @@ struct MachineView {
     /// Why it is not taking work, while that lasts.
     reason: Option<String>,
     reason_until: Option<f64>,
+    /// What a machine jobs reach themselves says of its state.
+    note: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -148,7 +154,7 @@ impl Query {
             || has(&r.job.cwd.to_string_lossy())
             || has(r.run_id.as_str())
             || r.job.command.iter().any(|word| has(word))
-            || r.machine.as_deref().is_some_and(has)
+            || r.place().is_some_and(has)
     }
 }
 
@@ -335,6 +341,8 @@ pub(super) fn build(ctx: &Ctx, query: &Query) -> StateDoc {
     let scaled = (factor - 1.0).abs() >= MIN_LOAD_EFFECT;
     // Only what is still to come scales with today's load.
     let ahead = |rec: &Record, est: &Estimate| {
+        // The load here says nothing about a run on a machine it reaches itself.
+        let scaled = scaled && rec.job.on.is_none();
         let est = if scaled { est.scaled(factor) } else { est.clone() };
         let mut view = RunView::new(rec, &est, &sessions, now);
         view.load_factor = (scaled && est.p50.is_some()).then(|| (factor * 100.0).round() / 100.0);
@@ -396,7 +404,7 @@ pub(super) fn build(ctx: &Ctx, query: &Query) -> StateDoc {
         .collect();
     let done = snap.page.iter().map(|(r, e)| RunView::new(r, e, &sessions, now)).collect();
     let open = snap.open.as_ref().map(|(r, e)| RunView::new(r, e, &sessions, now));
-    let machines = machines(ctx, &snap, capacity);
+    let machines = machine_views(ctx, &snap, capacity);
     StateDoc {
         now: now.epoch_seconds(),
         capacity,
@@ -430,10 +438,12 @@ pub(super) fn build(ctx: &Ctx, query: &Query) -> StateDoc {
     }
 }
 
-/// This machine and each worker, when there are workers.
-fn machines(ctx: &Ctx, snap: &Snapshot, capacity: u32) -> Vec<MachineView> {
-    let workers = load_config(&ctx.paths).map(|c| c.workers).unwrap_or_default();
-    if workers.is_empty() {
+/// This machine, each worker, and each machine jobs reach themselves, when there are any.
+fn machine_views(ctx: &Ctx, snap: &Snapshot, capacity: u32) -> Vec<MachineView> {
+    let config = load_config(&ctx.paths).unwrap_or_default();
+    let workers = config.workers;
+    let away = machines::listed(config.machines, &workers, snap.running.iter().map(|(r, _, _)| r));
+    if workers.is_empty() && away.is_empty() {
         return Vec::new();
     }
     let running_on =
@@ -444,12 +454,14 @@ fn machines(ctx: &Ctx, snap: &Snapshot, capacity: u32) -> Vec<MachineView> {
         ssh: None,
         online: Some(true),
         capacity,
+        away: false,
         paused: false,
         running: running_on(None),
         stats: None,
         last_seen: None,
         reason: None,
         reason_until: None,
+        note: None,
     }];
     for w in workers {
         let live = workers::pool().get(&w.name);
@@ -459,13 +471,37 @@ fn machines(ctx: &Ctx, snap: &Snapshot, capacity: u32) -> Vec<MachineView> {
             ssh: Some(w.ssh.clone()),
             online: live.online,
             capacity,
+            away: false,
             paused: capacity == 0,
             running: running_on(Some(&w.name)),
             stats: live.fresh_stats().cloned(),
             last_seen: live.last_seen.map(Timestamp::epoch_seconds),
             reason: live.unavailable().map(String::from),
             reason_until: live.unavailable().and(live.unavailable_until).map(Timestamp::epoch_seconds),
+            note: None,
             name: w.name,
+        });
+    }
+    for m in away {
+        let live = workers::pool().get(&m.name);
+        out.push(MachineView {
+            local: false,
+            ssh: None,
+            online: live.online,
+            capacity: m.slots,
+            away: true,
+            paused: false,
+            running: snap
+                .running
+                .iter()
+                .filter(|(r, _, _)| r.job.on.as_deref() == Some(&m.name) && r.slot.is_some())
+                .count(),
+            stats: live.fresh_stats().filter(|_| live.online == Some(true)).cloned(),
+            last_seen: live.last_seen.map(Timestamp::epoch_seconds),
+            reason: None,
+            reason_until: None,
+            note: machines::note(&live),
+            name: m.name,
         });
     }
     out
@@ -473,17 +509,21 @@ fn machines(ctx: &Ctx, snap: &Snapshot, capacity: u32) -> Vec<MachineView> {
 
 /// When each waiter should start, shown as its estimated start. A quick or light waiter
 /// that its lane has room for (`room`: quick, light), and whose group is free, starts now;
-/// any other is reckoned with the slots, which it takes when its lane is full.
+/// any other is reckoned with the slots, which it takes when its lane is full. One on a
+/// machine it reaches itself needs no room here.
 fn estimate_starts(running: &[RunView], queued: &mut [RunView], capacity: u32, room: (usize, usize), now: Timestamp) {
     let now = now.epoch_seconds();
     let busy = running
         .iter()
-        .filter(|r| !r.is_quick() && !r.is_light())
+        .filter(|r| !r.is_quick() && !r.is_light() && !r.is_away())
         .map(|r| r.timing.remaining_estimate.map(|left| now + left));
     let mut free_at: Vec<Option<f64>> = busy.collect();
     free_at.resize(free_at.len().max(capacity as usize), Some(now));
     let (mut quick_room, mut light_room) = room;
     let (quick, slot): (Vec<&mut RunView>, Vec<&mut RunView>) = queued.iter_mut().partition(|v| {
+        if v.is_away() {
+            return v.group_busy != Some(true);
+        }
         let room = if v.is_quick() { &mut quick_room } else { &mut light_room };
         let starts_now = (v.is_quick() || v.is_light()) && v.group_busy != Some(true) && *room > 0;
         *room -= usize::from(starts_now);

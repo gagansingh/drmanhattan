@@ -149,6 +149,16 @@ for `ready_at` or `.exit`. A restart (from the page) marks the entry and cancels
 ends, its job is queued again. The first stop signal cancels every service, since none would
 ever finish in the grace period.
 
+## Machines jobs reach themselves
+
+A job `on` a machine is a local run in every respect but one: it holds no slot
+(`Record::holds_slot`), because what it uses is elsewhere. The queue does not gate it either:
+only the other side knows which of its slots is free, so the job reports the one it got
+(`::slot N`, `Activity::slot`), and `Record::slot` is then that machine's. `Record::machine`
+stays empty, since recovery, shutdown and updates must treat the run as one that ends with the
+daemon; `Record::place` is where its work is, for estimates and for showing it.
+`machines` runs each machine's `stats` command and keeps the answer in `workers::pool`.
+
 ## Workers
 
 A worker is another machine running its own drmanhattan. The job-file contract is the

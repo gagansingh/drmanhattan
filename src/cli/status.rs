@@ -87,6 +87,9 @@ struct StatusDoc<'a> {
     /// The workers in config.json (see `drmanhattan workers`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     workers: Vec<serde_json::Value>,
+    /// The machines jobs reach themselves.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    machines: Vec<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -98,9 +101,13 @@ struct DaemonDoc {
 #[derive(Serialize)]
 struct RunningDoc<'a> {
     slot: Option<u32>,
-    /// The worker it runs on; none for this machine.
+    /// The machine it runs on: a worker, or one it reaches itself (`slot` is then absent
+    /// until it has one there); none for this machine.
     #[serde(skip_serializing_if = "Option::is_none")]
     machine: Option<&'a str>,
+    /// On a machine it reaches itself.
+    #[serde(skip)]
+    away: bool,
     /// A service: it takes no slot, and `ready` says whether it is ready yet.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     service: bool,
@@ -148,6 +155,9 @@ struct WaiterDoc<'a> {
     prepare: Option<PrepareState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     group: Option<&'a str>,
+    /// The machine it reaches itself, where it takes a slot rather than here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on: Option<&'a str>,
     /// Whether it starts without waiting for a slot, and why (see `HistoryIndex::lane`).
     quick: bool,
     /// Whether it waits for a place in the light lane (its job says `light`).
@@ -256,6 +266,7 @@ fn build<'a>(paths: &Paths, records: &'a [Record], filter: Option<&SessionFilter
             manual: w.manual,
             prepare: r.prepare_status.as_ref().map(|p| p.state),
             group: r.job.group.as_deref(),
+            on: r.job.on.as_deref(),
             quick: r.quick,
             light_lane: r.light_lane,
             lane_reason: r.lane_reason.as_deref(),
@@ -293,6 +304,7 @@ fn build<'a>(paths: &Paths, records: &'a [Record], filter: Option<&SessionFilter
         daemon: daemon.map(|d| DaemonDoc { pid: d.pid, url: d.info.and_then(|i| i.url) }),
         active: here,
         workers: super::workers::docs(paths)?,
+        machines: crate::machines::docs(paths)?,
         capacity,
         quick,
         // The daemon's own; with none running (or one from before 0.7.0), this command's.
@@ -314,7 +326,8 @@ fn build<'a>(paths: &Paths, records: &'a [Record], filter: Option<&SessionFilter
             .filter(|r| mine(r))
             .map(|r| RunningDoc {
                 slot: r.slot,
-                machine: r.machine.as_deref(),
+                machine: r.place(),
+                away: r.job.on.is_some(),
                 service: r.job.service,
                 quick: r.quick,
                 light_lane: r.light_lane,
@@ -409,6 +422,8 @@ fn print_text(doc: &StatusDoc) {
             kv("lane", "quick")
         } else if r.light_lane {
             kv("lane", "light")
+        } else if r.away && r.slot.is_none() {
+            kv("slot", "waiting")
         } else {
             kv("slot", r.slot.unwrap_or(0))
         }];
@@ -422,10 +437,11 @@ fn print_text(doc: &StatusDoc) {
         line.push(kv("cwd", r.cwd.display()));
         println!("{}", line.join(" "));
     }
-    for w in &doc.workers {
+    let workers = doc.workers.iter().map(|w| ("worker", w));
+    for (kind, w) in workers.chain(doc.machines.iter().map(|m| ("machine", m))) {
         let field = |k: &str| w[k].as_str().map(String::from).or_else(|| w[k].as_u64().map(|n| n.to_string()));
-        let mut line = vec!["worker".to_string()];
-        for k in ["name", "state", "running", "capacity", "reason"] {
+        let mut line = vec![kind.to_string()];
+        for k in ["name", "state", "running", "waiting", "capacity", "reason", "note"] {
             line.extend(field(k).map(|v| kv(k, v)));
         }
         println!("{}", line.join(" "));
@@ -451,9 +467,12 @@ fn print_text(doc: &StatusDoc) {
         let mut line = line.to_vec();
         line.extend(w.prepare.map(|p| kv("prepare", p.as_str())));
         line.extend(w.group.map(|g| kv("group", g)));
+        line.extend(w.on.map(|name| kv("on", name)));
         line.push(kv(
             "lane",
-            if w.quick {
+            if w.on.is_some() {
+                "none"
+            } else if w.quick {
                 "quick"
             } else if w.light_lane {
                 "light"

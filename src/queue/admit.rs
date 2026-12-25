@@ -30,7 +30,7 @@ impl Queue {
     /// A quick waiter starts beside the slots while fewer than `max_quick` quick runs do, and
     /// takes a free slot when the quick lane is full. A light waiter does the same with the
     /// light lane, which also takes nothing while the machine is short of memory
-    /// (`LightGuard`). With `DRMANHATTAN_BUSY_CPU` set, a slot here past the first takes
+    /// (`LightGuard`). A waiter on a machine it reaches itself starts at once. With `DRMANHATTAN_BUSY_CPU` set, a slot here past the first takes
     /// nothing while the CPU is busy (`BusyGuard`). The caller starts a runner thread for
     /// each. Lowering a capacity stops admissions there until enough runs finish; raising it
     /// admits more on this pass.
@@ -55,7 +55,9 @@ impl Queue {
             }
             // A service takes none of the build slots, only one of its own few; so does a
             // quick run, while the quick lane has room.
+            // A job on a machine it reaches itself waits for its turn there, not here.
             let service = waiter.job.service;
+            let away = waiter.job.on.clone();
             let quick =
                 waiter.quick && self.records(State::Running).filter(|r| r.quick).count() < self.settings.max_quick;
             let light = !quick
@@ -66,7 +68,7 @@ impl Queue {
             let machine = if service {
                 let running = self.records(State::Running).filter(|r| r.job.service).count();
                 (running < self.settings.max_services).then_some(None)
-            } else if beside {
+            } else if beside || away.is_some() {
                 Some(None)
             } else {
                 let hold = self.busy_hold(cpu, now);
@@ -80,7 +82,7 @@ impl Queue {
             };
             let Some(machine) = machine else { continue };
             busy_groups.extend(waiter.job.group.clone());
-            let slot = match (service, beside) {
+            let slot = match (service || away.is_some(), beside) {
                 (true, _) => None,
                 // Above any slot there can be, so `DRMANHATTAN_SLOT` stays unique among the
                 // runs here whatever the capacity becomes.
@@ -109,7 +111,7 @@ impl Queue {
                 Some(&rec.run_id),
                 &[
                     match slot {
-                        None => "a service".to_string(),
+                        None => away.map_or_else(|| "a service".to_string(), |name| format!("on {name}")),
                         Some(_) if quick => "quick".to_string(),
                         Some(_) if light => "light".to_string(),
                         Some(s) => format!("slot {s}{on}"),
@@ -245,7 +247,7 @@ impl Queue {
     fn free_number(&self, machine: Option<&str>, from: u32) -> u32 {
         let used: HashSet<u32> = self
             .records(State::Running)
-            .filter(|r| r.machine.as_deref() == machine && !r.job.service)
+            .filter(|r| r.machine.as_deref() == machine && !r.job.service && r.job.on.is_none())
             .filter_map(|r| r.slot)
             .collect();
         (from..).find(|n| !used.contains(n)).unwrap_or(from)

@@ -86,7 +86,8 @@ fn cancel_file_stops_queued_and_running_jobs() {
     let w = d.status_of("waiter").unwrap();
     assert_eq!(w["state"], "cancelled");
     assert!(w.get("slot").is_none() && w.get("exit_status").is_none());
-    assert!(!d.inbox.join("waiter.cancel").exists());
+    // Removed just after the results are written.
+    wait_for(T, || (!d.inbox.join("waiter.cancel").exists()).then_some(())).expect("the cancel file is removed");
     let pgid =
         wait_for(T, || d.status_of("blocker")?["process_group"].as_i64()).expect("process group recorded") as i32;
     assert!(group_exists(pgid));
